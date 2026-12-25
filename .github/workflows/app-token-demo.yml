@@ -13,13 +13,8 @@ on:
 # All repo/issue API writes below use the short-lived GitHub App token instead.
 permissions:
   contents: read
-  # ---------------------------------------------------------------------------
-  # Keyless Workload Identity Federation (WIF) variant (no APP_PRIVATE_KEY):
-  # Uncomment `id-token: write` below and omit `private-key` in the step.
-  # Requirements: org-owned private GitHub App with a workload federation policy.
-  # See: https://docs.github.com/apps/creating-github-apps/authenticating-with-a-github-app/about-authentication-with-a-github-app
-  # ---------------------------------------------------------------------------
-  # id-token: write
+  # Required for keyless Workload Identity Federation (OIDC token minting).
+  id-token: write
 
 jobs:
   app-token-demo:
@@ -27,33 +22,18 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Generate short-lived GitHub App token
+      - name: Generate short-lived GitHub App token (OIDC / WIF)
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          # Repository Variable (not secret) — GitHub App Client ID
+          # Repository Variable (not secret) — org-owned private GitHub App Client ID
           client-id: ${{ vars.APP_CLIENT_ID }}
-          # Repository Secret — RSA private key (.pem contents)
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          # No `private-key` needed: GitHub Actions OIDC exchanges for the App token
+          # via the App's workload federation policy.
           # Explicitly down-scope the minted token to only what this job needs.
           # These inputs can only *narrow* (never exceed) the App's installed permissions.
           permission-issues: write
           permission-contents: read
-
-      # -----------------------------------------------------------------------
-      # Keyless Workload Identity Federation (WIF) variant:
-      # Replace the step above with this block (plus `id-token: write` on the job).
-      # No static private key is stored in GitHub Secrets.
-      #
-      # - name: Generate short-lived GitHub App token (OIDC / WIF)
-      #   id: app-token
-      #   uses: actions/create-github-app-token@v3
-      #   with:
-      #     client-id: ${{ vars.APP_CLIENT_ID }}
-      #     # Omit `private-key` to trigger OIDC federation
-      #     permission-issues: write
-      #     permission-contents: read
-      # -----------------------------------------------------------------------
 
       - name: Inspect minted token metadata and post [bot] comment
         env:
