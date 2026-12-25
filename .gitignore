@@ -1,0 +1,7 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# GitHub App private keys
+*.pem
