@@ -1,0 +1,85 @@
+name: GitHub App Token Demo
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Issue number to post the [bot] comment on"
+        required: true
+        default: "1"
+        type: string
+
+# Minimal default GITHUB_TOKEN permissions for this job.
+# All repo/issue API writes below use the short-lived GitHub App token instead.
+permissions:
+  contents: read
+  # ---------------------------------------------------------------------------
+  # Keyless Workload Identity Federation (WIF) variant (no APP_PRIVATE_KEY):
+  # Uncomment `id-token: write` below and omit `private-key` in the step.
+  # Requirements: org-owned private GitHub App with a workload federation policy.
+  # See: https://docs.github.com/apps/creating-github-apps/authenticating-with-a-github-app/about-authentication-with-a-github-app
+  # ---------------------------------------------------------------------------
+  # id-token: write
+
+jobs:
+  app-token-demo:
+    name: Mint App token and comment as [bot]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Generate short-lived GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          # Repository Variable (not secret) — GitHub App Client ID
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          # Repository Secret — RSA private key (.pem contents)
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          # Explicitly down-scope the minted token to only what this job needs.
+          # These inputs can only *narrow* (never exceed) the App's installed permissions.
+          permission-issues: write
+          permission-contents: read
+
+      # -----------------------------------------------------------------------
+      # Keyless Workload Identity Federation (WIF) variant:
+      # Replace the step above with this block (plus `id-token: write` on the job).
+      # No static private key is stored in GitHub Secrets.
+      #
+      # - name: Generate short-lived GitHub App token (OIDC / WIF)
+      #   id: app-token
+      #   uses: actions/create-github-app-token@v3
+      #   with:
+      #     client-id: ${{ vars.APP_CLIENT_ID }}
+      #     # Omit `private-key` to trigger OIDC federation
+      #     permission-issues: write
+      #     permission-contents: read
+      # -----------------------------------------------------------------------
+
+      - name: Inspect minted token metadata and post [bot] comment
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          echo "=== Accessible repositories & permission flags ==="
+          gh api /installation/repositories \
+            --jq '.repositories[] | select(.full_name == env.REPO) | {full_name, permissions}'
+
+          echo ""
+          echo "=== Check accepted GitHub permissions header for issues endpoint ==="
+          gh api --include "/repos/${REPO}/issues/${ISSUE_NUMBER}" \
+            | grep -iE '^(HTTP/|x-accepted-github-permissions:|x-github-api-version:)' || true
+
+          echo ""
+          echo "=== Posting test comment as ${APP_SLUG}[bot] on ${REPO}#${ISSUE_NUMBER} ==="
+          BODY="Hello from GitHub Actions! Minted a down-scoped installation token (\`issues: write\`, \`contents: read\`) for \`${APP_SLUG}[bot]\` without a static PAT. Run: ${RUN_URL}"
+          gh api --method POST "/repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
+            -f body="$BODY" \
+            --jq '{author: .user.login, type: .user.type, url: .html_url}'
+
+      # Note: No manual revoke step is required!
+      # actions/create-github-app-token@v3 automatically revokes the minted token
+      # during its post-job cleanup phase (via DELETE /installation/token) unless
+      # `skip-token-revoke: true` is set.
